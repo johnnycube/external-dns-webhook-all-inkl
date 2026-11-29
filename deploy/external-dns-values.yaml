@@ -1,0 +1,50 @@
+# Values for the official external-dns chart
+# (https://kubernetes-sigs.github.io/external-dns/) that run this webhook as a
+# sidecar. external-dns reaches it on http://localhost:8888, the chart default.
+#
+#   kubectl -n external-dns create secret generic allinkl-kas \
+#     --from-literal=login='<KAS_LOGIN>' --from-literal=password='<KAS_PASSWORD>'
+#   helm upgrade --install external-dns external-dns/external-dns \
+#     -n external-dns -f deploy/external-dns-values.yaml
+
+provider:
+  name: webhook
+  webhook:
+    image:
+      repository: ghcr.io/johnnycube/external-dns-webhook-all-inkl
+      tag: v0.1.0
+    env:
+      - name: KAS_LOGIN
+        valueFrom:
+          secretKeyRef:
+            name: allinkl-kas
+            key: login
+      - name: KAS_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: allinkl-kas
+            key: password
+      # Keep in step with domainFilters below; the webhook also reports it to
+      # external-dns on startup.
+      - name: DOMAIN_FILTER
+        value: example.com
+    # The chart's default probes call /healthz on port 8080, which is where
+    # the webhook serves its health endpoint (HEALTH_ADDRESS).
+
+domainFilters:
+  - example.com
+
+# The TXT registry marks the records this external-dns instance owns. Every
+# owned record costs a second KAS record, and every KAS call costs a
+# flood-protection delay, so sync less often than the 1m default.
+registry: txt
+txtOwnerId: my-cluster
+interval: 5m
+policy: upsert-only
+
+# external-dns abandons a webhook call after read + write timeout, 15s by
+# default. A sync waits out one KAS flood delay per call, so give it more
+# than the webhook's own REQUEST_TIMEOUT (5m) to finish.
+extraArgs:
+  - --webhook-provider-read-timeout=1m
+  - --webhook-provider-write-timeout=5m

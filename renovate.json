@@ -1,0 +1,33 @@
+{
+    "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+    "extends": [
+        "config:best-practices",
+        ":label(Renovate)",
+        "customManagers:makefileVersions",
+        "customManagers:githubActionsVersions"
+    ],
+    "postUpdateOptions": [
+        "gomodTidy",
+        "gomodUpdateImportPaths"
+    ],
+    "packageRules": [
+        {
+            "description": "Update external-dns together with the kubernetes libraries it pins, so external-dns dictates the compatible k8s.io/* versions in a single PR.",
+            "matchManagers": [
+                "gomod"
+            ],
+            "matchPackageNames": [
+                "sigs.k8s.io/external-dns",
+                "k8s.io/**",
+                "sigs.k8s.io/**"
+            ],
+            "groupName": "external-dns and kubernetes libraries"
+        }
+    ],
+    "minimumReleaseAge": "3 days",
+    "minimumReleaseAgeBehaviour": "timestamp-optional",
+    "pre-commit": {
+        "enabled": true
+    },
+    "osvVulnerabilityAlerts": true
+}

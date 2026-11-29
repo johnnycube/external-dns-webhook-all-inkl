@@ -1,0 +1,11 @@
+# Build and test output
+bin/
+dist/
+coverage/
+*.out
+*.test
+
+# Workspace and local env
+go.work
+go.work.sum
+.env
