@@ -150,6 +150,8 @@ func (f *fakeKAS) handle(action string, p map[string]any) (string, string) {
 // newTestProvider wires a Provider to a fake account.
 func newTestProvider(t *testing.T, f *fakeKAS, cfg Config) *Provider {
 	t.Helper()
+	// Keep the server's default FloodDelay of 0.01 s: kasapi reads "0" as no
+	// delay reported and waits 2 s after every call.
 	srv := kasapitest.New(t, f.handle)
 	client, err := kasapi.New(kasapi.Config{
 		Login: "w0123456", Password: srv.Password, AuthType: kasapi.AuthPlain,

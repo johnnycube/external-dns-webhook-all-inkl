@@ -11,8 +11,6 @@ VERSION     ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo 
 IMAGE       ?= ghcr.io/johnnycube/external-dns-webhook-all-inkl:dev
 ENGINE      ?= $(shell command -v podman >/dev/null && echo podman || echo docker)
 LICENSES    ?= MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC
-# The workspace go.work does not list this module; build it on its own.
-export GOWORK := off
 # Each pin carries a `# renovate:` comment so Renovate bumps it (customManagers:makefileVersions).
 # renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
 GOLANGCI_VERSION    ?= v2.15.0

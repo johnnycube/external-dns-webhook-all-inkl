@@ -99,8 +99,8 @@ make check    # lint, tests, coverage, audit, build, fleetlint
 make image    # container image
 ```
 
-The module is not part of the workspace `go.work`; the Makefile sets
-`GOWORK=off`.
+In the parent workspace, `go.work` lists this module, so local builds use the
+sibling `kasapi` checkout; CI builds against the version in `go.mod`.
 
 ## Status
 
