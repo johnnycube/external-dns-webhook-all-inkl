@@ -4,3 +4,9 @@ extends:
   - fleetlint:recommended
 facts:
   visibility: public   # intended; update it if the repository is created private
+  # Pinned because detection counts release.yaml as publishing release files:
+  # it only writes the GitHub Release notes and attaches no files.
+  artifacts:
+    - kind: image
+      name: ghcr.io/johnnycube/external-dns-webhook-all-inkl
+      workflows: [.github/workflows/docker.yaml]

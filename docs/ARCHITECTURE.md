@@ -6,6 +6,7 @@ HTTP on loopback; it calls the KAS SOAP API through kasapi.
 ```
 external-dns ──HTTP :8888──▶ webhook ──SOAP/HTTPS──▶ kasapi.kasserver.com
 kubelet ─────HTTP :8080──▶ /healthz, /readyz
+Prometheus ──HTTP :8080──▶ /metrics
 ```
 
 ## Packages
@@ -13,17 +14,23 @@ kubelet ─────HTTP :8080──▶ /healthz, /readyz
 - **`main`** — reads the environment (`config.go`), builds the kasapi client
   and the provider, and serves two listeners: the webhook protocol through
   the handlers of `sigs.k8s.io/external-dns/provider/webhook/api`, and the
-  health probes. SIGTERM shuts both down gracefully.
+  health probes plus `/metrics`. SIGTERM shuts both down gracefully.
+  `KAS_API_ENDPOINT` and `KAS_AUTH_ENDPOINT` point kasapi at a fake server in
+  tests; they are not a supported setting.
 - **`internal/kasprovider`** — the `provider.Provider` implementation.
   `records.go` converts between KAS records and external-dns targets;
   `provider.go` holds the zone cache, `Records`, `AdjustEndpoints` and
-  `ApplyChanges`.
+  `ApplyChanges`; `metrics.go` the Prometheus collectors, which wrap every
+  KAS call. `live_test.go`, behind the `live` build tag, is the round-trip
+  test against a real zone.
 
 ## Data flow
 
 `Records` lists the KAS domains in scope (cached for `ZONE_CACHE_TTL`), reads
 each zone with `get_dns_settings`, drops read-only and unsupported records,
-and groups the rest by name and type into endpoints in canonical form.
+and groups the rest by name and type into endpoints in canonical form. A zone
+that cannot be read fails the whole call — external-dns then skips the sync
+instead of planning against a view with that zone's records missing.
 
 `AdjustEndpoints` brings desired endpoints into the same canonical form and
 drops TTLs and provider-specific settings, which KAS cannot store. Both sides
@@ -31,7 +38,9 @@ of the external-dns plan therefore compare equal once a change is applied.
 
 `ApplyChanges` groups the change set into rrsets (zone, name, type) with the
 targets to remove and the targets that must exist, reads every affected zone
-once, and plans calls against that state:
+once, and plans calls against that state. Targets that cannot be written —
+one that does not parse, a TXT value over 255 characters — become errors
+before any call:
 
 1. records to drop and values to add are paired into `update_dns_settings`;
 2. the remaining stale records are deleted;

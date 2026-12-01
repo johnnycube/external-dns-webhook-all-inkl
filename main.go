@@ -3,8 +3,9 @@
 
 // Command external-dns-webhook-allinkl is an external-dns webhook provider
 // for zones hosted at all-inkl.com. It runs as a sidecar of external-dns,
-// serves the webhook protocol on WEBHOOK_ADDRESS and health probes on
-// HEALTH_ADDRESS, and manages DNS records through the KAS API.
+// serves the webhook protocol on WEBHOOK_ADDRESS, health probes and
+// Prometheus metrics on HEALTH_ADDRESS, and manages DNS records through the
+// KAS API.
 package main
 
 import (
@@ -20,6 +21,9 @@ import (
 	"time"
 
 	"github.com/johnnycube/kasapi"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/collectors"
+	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/provider"
 	"sigs.k8s.io/external-dns/provider/webhook/api"
@@ -57,25 +61,11 @@ func run(ctx context.Context, getenv func(string) string, ready chan<- [2]string
 	log := newLogger(cfg)
 	slog.SetDefault(log)
 
-	client, err := kasapi.New(kasapi.Config{
-		Login:     cfg.login,
-		Password:  cfg.password,
-		AuthType:  cfg.authType,
-		UserAgent: "external-dns-webhook-allinkl/" + version,
-		// Test hooks; empty means the public KAS endpoints.
-		APIEndpoint:  getenv("KAS_API_ENDPOINT"),
-		AuthEndpoint: getenv("KAS_AUTH_ENDPOINT"),
-	})
+	reg := newRegistry()
+	p, err := newProvider(cfg, getenv, log, reg)
 	if err != nil {
 		return err
 	}
-	p := kasprovider.New(client, kasprovider.Config{
-		DomainFilter: endpoint.NewDomainFilterWithExclusions(cfg.domainFilter, cfg.excludeDomains),
-		ZoneCacheTTL: cfg.zoneCacheTTL,
-		Timeout:      cfg.timeout,
-		DryRun:       cfg.dryRun,
-		Logger:       log,
-	})
 
 	webhookLn, healthLn, err := listen(ctx, cfg)
 	if err != nil {
@@ -84,7 +74,7 @@ func run(ctx context.Context, getenv func(string) string, ready chan<- [2]string
 
 	servers := []*http.Server{
 		newServer(webhookHandler(p), cfg.timeout+30*time.Second),
-		newServer(healthHandler(), 10*time.Second),
+		newServer(healthHandler(reg), 10*time.Second),
 	}
 	listeners := []net.Listener{webhookLn, healthLn}
 
@@ -113,6 +103,32 @@ func run(ctx context.Context, getenv func(string) string, ready chan<- [2]string
 	return err
 }
 
+// newProvider builds the kasapi client and the provider on top of it, with
+// the provider's metrics registered in reg.
+func newProvider(cfg config, getenv func(string) string, log *slog.Logger, reg prometheus.Registerer) (*kasprovider.Provider, error) {
+	client, err := kasapi.New(kasapi.Config{
+		Login:     cfg.login,
+		Password:  cfg.password,
+		AuthType:  cfg.authType,
+		UserAgent: "external-dns-webhook-allinkl/" + version,
+		// Test hooks, not a supported setting; empty means the public KAS
+		// endpoints.
+		APIEndpoint:  getenv("KAS_API_ENDPOINT"),
+		AuthEndpoint: getenv("KAS_AUTH_ENDPOINT"),
+	})
+	if err != nil {
+		return nil, err
+	}
+	return kasprovider.New(client, kasprovider.Config{
+		DomainFilter: endpoint.NewDomainFilterWithExclusions(cfg.domainFilter, cfg.excludeDomains),
+		ZoneCacheTTL: cfg.zoneCacheTTL,
+		Timeout:      cfg.timeout,
+		DryRun:       cfg.dryRun,
+		Logger:       log,
+		Registerer:   reg,
+	}), nil
+}
+
 // listen opens the webhook and health listeners, or neither.
 func listen(ctx context.Context, cfg config) (webhook, health net.Listener, err error) {
 	var lc net.ListenConfig
@@ -139,15 +155,34 @@ func webhookHandler(p provider.Provider) http.Handler {
 	return mux
 }
 
-// healthHandler answers the kubelet probes. It deliberately does not call
-// KAS: a probe every few seconds would eat into the flood-protection budget,
-// and a KAS outage is not fixed by restarting the pod.
-func healthHandler() http.Handler {
+// healthHandler answers the kubelet probes and serves /metrics. The probes
+// deliberately do not call KAS: a probe every few seconds would eat into the
+// flood-protection budget, and a KAS outage is not fixed by restarting the
+// pod.
+func healthHandler(reg *prometheus.Registry) http.Handler {
 	mux := http.NewServeMux()
 	ok := func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("ok\n")) }
 	mux.HandleFunc("/healthz", ok)
 	mux.HandleFunc("/readyz", ok)
+	mux.Handle("/metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{Registry: reg}))
 	return mux
+}
+
+// newRegistry returns a registry with the Go runtime and process metrics and
+// allinkl_webhook_build_info; the provider adds its own.
+func newRegistry() *prometheus.Registry {
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(
+		collectors.NewGoCollector(),
+		collectors.NewProcessCollector(collectors.ProcessCollectorOpts{}),
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Namespace:   kasprovider.MetricsNamespace,
+			Name:        "build_info",
+			Help:        "Always 1; the version label carries the webhook version.",
+			ConstLabels: prometheus.Labels{"version": version},
+		}, func() float64 { return 1 }),
+	)
+	return reg
 }
 
 func newServer(h http.Handler, writeTimeout time.Duration) *http.Server {

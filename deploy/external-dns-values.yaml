@@ -24,12 +24,16 @@ provider:
           secretKeyRef:
             name: allinkl-kas
             key: password
-      # Keep in step with domainFilters below; the webhook also reports it to
-      # external-dns on startup.
+      # Required. Keep in step with domainFilters below; the webhook also
+      # reports it to external-dns on startup.
       - name: DOMAIN_FILTER
         value: example.com
     # The chart's default probes call /healthz on port 8080, which is where
-    # the webhook serves its health endpoint (HEALTH_ADDRESS).
+    # the webhook serves its health endpoint and /metrics (HEALTH_ADDRESS).
+
+# With the Prometheus Operator installed, this also scrapes the webhook.
+# serviceMonitor:
+#   enabled: true
 
 domainFilters:
   - example.com
