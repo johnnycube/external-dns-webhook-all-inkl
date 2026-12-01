@@ -79,6 +79,25 @@ func kasValue(recordType, target string) (data string, aux int, err error) {
 	}
 }
 
+// maxTXTLength is the longest TXT value the provider writes: one DNS
+// character-string. A longer value has to be split into several strings, and
+// how KAS stores and reports such a record is unverified — a value that reads
+// back in another form would be rewritten on every sync.
+const maxTXTLength = 255
+
+// validTarget reports whether target can be written as a KAS record of
+// recordType.
+func validTarget(recordType, target string) error {
+	data, _, err := kasValue(recordType, target)
+	if err != nil {
+		return err
+	}
+	if strings.EqualFold(recordType, "TXT") && len(data) > maxTXTLength {
+		return fmt.Errorf("TXT value of %d characters: the limit is %d, one DNS string", len(data), maxTXTLength)
+	}
+	return nil
+}
+
 // normalizeTarget brings a desired target into canonical form. A target that
 // does not parse is returned unchanged so ApplyChanges reports the error
 // instead of AdjustEndpoints hiding it.

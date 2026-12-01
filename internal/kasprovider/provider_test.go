@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/johnnycube/kasapi"
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/plan"
 )
@@ -345,5 +347,87 @@ func TestApplyChangesDeleteAlreadyGone(t *testing.T) {
 	})
 	if err != nil {
 		t.Errorf("deleting a record that vanished meanwhile must succeed, got %v", err)
+	}
+}
+
+// TestApplyChangesRejectsLongTXT checks the 255-character guard: the long
+// value is reported and not written, the rest of the change set still runs.
+func TestApplyChangesRejectsLongTXT(t *testing.T) {
+	f := seeded()
+	p := newTestProvider(t, f, Config{})
+	long := strings.Repeat("x", maxTXTLength+1)
+	limit := strings.Repeat("y", maxTXTLength)
+	err := p.ApplyChanges(context.Background(), &plan.Changes{
+		Create: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("long.example.com", "TXT", `"`+long+`"`),
+			endpoint.NewEndpoint("limit.example.com", "TXT", `"`+limit+`"`),
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "long.example.com: TXT value of 256 characters") {
+		t.Errorf("want the long TXT rejected, got %v", err)
+	}
+	state := f.state()
+	if contains(state, "long.example.com TYPE=TXT aux=0 "+long) {
+		t.Error("the long TXT value was written")
+	}
+	if !contains(state, "limit.example.com TYPE=TXT aux=0 "+limit) {
+		t.Error("a TXT value of exactly 255 characters must be written")
+	}
+}
+
+func TestMetrics(t *testing.T) {
+	f := seeded()
+	reg := prometheus.NewRegistry()
+	p := newTestProvider(t, f, Config{Registerer: reg, ZoneCacheTTL: time.Hour})
+	ctx := context.Background()
+
+	if _, err := p.Records(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.ApplyChanges(ctx, &plan.Changes{
+		Create: []*endpoint.Endpoint{endpoint.NewEndpoint("new.example.com", "A", "192.0.2.5")},
+		Delete: []*endpoint.Endpoint{endpoint.NewEndpoint("x.other.net", "A", "198.51.100.1")},
+		UpdateNew: []*endpoint.Endpoint{
+			endpoint.NewEndpoint("www.example.com", "A", "192.0.2.12"),
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f.fail[actionGetDNS] = "zone_not_found"
+	if _, err := p.Records(ctx); err == nil {
+		t.Fatal("want error")
+	}
+	if err := p.ApplyChanges(ctx, &plan.Changes{
+		Create: []*endpoint.Endpoint{endpoint.NewEndpoint("y.example.com", "A", "192.0.2.6")},
+	}); err == nil {
+		t.Fatal("want error")
+	}
+
+	m := p.m
+	for _, c := range []struct {
+		name string
+		c    prometheus.Collector
+		want float64
+	}{
+		{"get_domains ok", m.kasRequests.WithLabelValues(actionGetDomains, "success"), 1},
+		// Records reads 3 zones, ApplyChanges 2.
+		{"get_dns_settings ok", m.kasRequests.WithLabelValues(actionGetDNS, "success"), 5},
+		{"get_dns_settings error", m.kasRequests.WithLabelValues(actionGetDNS, "error"), 2},
+		{"add ok", m.kasRequests.WithLabelValues(actionAddDNS, "success"), 1},
+		{"update ok", m.kasRequests.WithLabelValues(actionUpdateDNS, "success"), 1},
+		{"delete ok", m.kasRequests.WithLabelValues(actionDeleteDNS, "success"), 2},
+		{"records ok", m.operations.WithLabelValues(opRecords, "success"), 1},
+		{"records error", m.operations.WithLabelValues(opRecords, "error"), 1},
+		{"apply ok", m.operations.WithLabelValues(opApplyChanges, "success"), 1},
+		{"apply error", m.operations.WithLabelValues(opApplyChanges, "error"), 1},
+	} {
+		if got := testutil.ToFloat64(c.c); got != c.want {
+			t.Errorf("%s = %v, want %v", c.name, got, c.want)
+		}
+	}
+	// Every label combination exists from the start: 5 actions × 2 results,
+	// 5 histograms, 2 operations × 2 results.
+	if n := testutil.CollectAndCount(reg); n != 19 {
+		t.Errorf("registered %d series, want 19", n)
 	}
 }

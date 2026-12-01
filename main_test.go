@@ -24,7 +24,7 @@ func env(m map[string]string) func(string) string {
 }
 
 func TestLoadConfigDefaults(t *testing.T) {
-	c, err := loadConfig(env(map[string]string{"KAS_LOGIN": "w0123456", "KAS_PASSWORD": "pw"}))
+	c, err := loadConfig(env(map[string]string{"KAS_LOGIN": "w0123456", "KAS_PASSWORD": "pw", "DOMAIN_FILTER": "example.com"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,9 +72,27 @@ func TestLoadConfigErrors(t *testing.T) {
 		"LOG_LEVEL":         {"KAS_LOGIN": "w0", "KAS_PASSWORD": "pw", "LOG_LEVEL": "loud"},
 	}
 	for want, e := range cases {
+		if _, ok := e["DOMAIN_FILTER"]; !ok {
+			e["DOMAIN_FILTER"] = "example.com"
+		}
 		if _, err := loadConfig(env(e)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v: got %v, want an error mentioning %q", e, err, want)
 		}
+	}
+}
+
+// TestLoadConfigDomainFilterRequired guards the safety default: without a
+// filter the webhook would manage every domain of the account.
+func TestLoadConfigDomainFilterRequired(t *testing.T) {
+	for _, v := range []string{"", " , ,"} {
+		_, err := loadConfig(env(map[string]string{"KAS_LOGIN": "w0", "KAS_PASSWORD": "pw", "DOMAIN_FILTER": v}))
+		if err == nil || !strings.Contains(err.Error(), "DOMAIN_FILTER is required") {
+			t.Errorf("DOMAIN_FILTER %q: got %v, want the required error", v, err)
+		}
+	}
+	c, err := loadConfig(env(map[string]string{"KAS_LOGIN": "w0", "KAS_PASSWORD": "pw", "DOMAIN_FILTER": "example.com"}))
+	if err != nil || len(c.excludeDomains) != 0 {
+		t.Errorf("EXCLUDE_DOMAIN_FILTER must stay optional: %+v, %v", c, err)
 	}
 }
 
@@ -152,6 +170,25 @@ func TestRun(t *testing.T) {
 		}
 	}
 
+	// The GET /records above made one get_domains and one get_dns_settings.
+	mr := get(t, health+"/metrics")
+	b, _ := io.ReadAll(mr.Body)
+	_ = mr.Body.Close()
+	for _, want := range []string{
+		`allinkl_webhook_build_info{version="dev"} 1`,
+		`allinkl_webhook_kas_requests_total{action="get_domains",result="success"} 1`,
+		`allinkl_webhook_kas_requests_total{action="get_dns_settings",result="success"} 1`,
+		`allinkl_webhook_kas_request_duration_seconds_count{action="get_dns_settings"} 1`,
+		`allinkl_webhook_operations_total{operation="records",result="success"} 1`,
+		`allinkl_webhook_operations_total{operation="apply_changes",result="error"} 0`,
+		"go_goroutines ",
+		"process_start_time_seconds ",
+	} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("/metrics lacks %q", want)
+		}
+	}
+
 	cancel()
 	if err := <-done; err != nil {
 		t.Errorf("run after shutdown: %v", err)
@@ -163,7 +200,7 @@ func TestRunErrors(t *testing.T) {
 	if err := run(ctx, env(nil), nil); err == nil {
 		t.Error("want config error")
 	}
-	base := map[string]string{"KAS_LOGIN": "w0", "KAS_PASSWORD": "pw", "KAS_API_ENDPOINT": "http://example.com/api"}
+	base := map[string]string{"KAS_LOGIN": "w0", "KAS_PASSWORD": "pw", "DOMAIN_FILTER": "example.com", "KAS_API_ENDPOINT": "http://example.com/api"}
 	if err := run(ctx, env(base), nil); err == nil || !strings.Contains(err.Error(), "https") {
 		t.Errorf("want endpoint error, got %v", err)
 	}

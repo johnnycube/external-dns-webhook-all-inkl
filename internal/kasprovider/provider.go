@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/johnnycube/kasapi"
+	"github.com/prometheus/client_golang/prometheus"
 	"sigs.k8s.io/external-dns/endpoint"
 	"sigs.k8s.io/external-dns/plan"
 	"sigs.k8s.io/external-dns/provider"
@@ -42,6 +43,8 @@ type Config struct {
 	// DryRun logs the KAS calls ApplyChanges would make without making them.
 	DryRun bool
 	Logger *slog.Logger
+	// Registerer receives the provider's metrics. Nil keeps them unregistered.
+	Registerer prometheus.Registerer
 }
 
 // Provider is an external-dns provider for KAS-hosted zones. It is safe for
@@ -54,6 +57,7 @@ type Provider struct {
 	cfg    Config
 	log    *slog.Logger
 	now    func() time.Time
+	m      *metrics
 
 	mu      sync.Mutex
 	zones   []string
@@ -71,16 +75,23 @@ func New(client *kasapi.Client, cfg Config) *Provider {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
-	return &Provider{kas: client, filter: cfg.DomainFilter, cfg: cfg, log: cfg.Logger, now: time.Now}
+	return &Provider{
+		kas: client, filter: cfg.DomainFilter, cfg: cfg, log: cfg.Logger, now: time.Now,
+		m: newMetrics(cfg.Registerer),
+	}
 }
 
 // GetDomainFilter is what the webhook reports to external-dns on negotiation.
 func (p *Provider) GetDomainFilter() endpoint.DomainFilterInterface { return p.filter }
 
-// Records returns the managed records of every zone in scope.
-func (p *Provider) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
+// Records returns the managed records of every zone in scope. One zone that
+// cannot be read fails the whole call: external-dns then skips the sync and
+// retries on the next one, instead of planning against a partial view in
+// which that zone's records — ownership records included — are missing.
+func (p *Provider) Records(ctx context.Context) (_ []*endpoint.Endpoint, err error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
 	defer cancel()
+	defer func() { p.m.operation(opRecords, err) }()
 
 	zones, err := p.Zones(ctx)
 	if err != nil {
@@ -88,13 +99,22 @@ func (p *Provider) Records(ctx context.Context) ([]*endpoint.Endpoint, error) {
 	}
 	var out []*endpoint.Endpoint
 	for _, zone := range zones {
-		recs, err := p.kas.DNS.List(ctx, zone)
+		recs, err := p.listZone(ctx, zone)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, p.endpoints(zone, recs)...)
 	}
 	return out, nil
+}
+
+// listZone reads the records of one zone with get_dns_settings.
+func (p *Provider) listZone(ctx context.Context, zone string) (recs []kasapi.DNSRecord, err error) {
+	err = p.m.kas(actionGetDNS, func() error {
+		recs, err = p.kas.DNS.List(ctx, zone)
+		return err
+	})
+	return recs, err
 }
 
 // endpoints groups the records of one zone into endpoints.
@@ -156,7 +176,11 @@ func (p *Provider) Zones(ctx context.Context) ([]string, error) {
 	if p.zones != nil && p.now().Sub(p.zonesAt) < p.cfg.ZoneCacheTTL {
 		return p.zones, nil
 	}
-	domains, err := p.kas.Domains.List(ctx)
+	var domains []kasapi.Domain
+	err := p.m.kas(actionGetDomains, func() (err error) {
+		domains, err = p.kas.Domains.List(ctx)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -187,9 +211,10 @@ type rrset struct {
 // Deletions run before additions, which lets a name switch from A to CNAME.
 // It carries on past a failed call and returns all errors joined;
 // external-dns retries on the next sync.
-func (p *Provider) ApplyChanges(ctx context.Context, changes *plan.Changes) error {
+func (p *Provider) ApplyChanges(ctx context.Context, changes *plan.Changes) (err error) {
 	ctx, cancel := context.WithTimeout(ctx, p.cfg.Timeout)
 	defer cancel()
+	defer func() { p.m.operation(opApplyChanges, err) }()
 
 	zones, err := p.Zones(ctx)
 	if err != nil {
@@ -202,7 +227,7 @@ func (p *Provider) ApplyChanges(ctx context.Context, changes *plan.Changes) erro
 		if _, ok := current[s.zone]; ok {
 			continue
 		}
-		recs, err := p.kas.DNS.List(ctx, s.zone)
+		recs, err := p.listZone(ctx, s.zone)
 		if err != nil {
 			return errors.Join(append(errs, err)...)
 		}
@@ -271,7 +296,7 @@ func (c *collector) add(ep *endpoint.Endpoint) (*rrset, []string) {
 	}
 	targets := make([]string, 0, len(ep.Targets))
 	for _, t := range ep.Targets {
-		if _, _, err := kasValue(typ, t); err != nil {
+		if err := validTarget(typ, t); err != nil {
 			c.errs = append(c.errs, fmt.Errorf("%s: %w", ep.DNSName, err))
 			continue
 		}
@@ -355,7 +380,7 @@ func (p *Provider) run(ctx context.Context, ops operations) []error {
 	}
 	for _, r := range ops.deletes {
 		do("delete", r, func() error {
-			err := p.kas.DNS.Delete(ctx, r.ID)
+			err := p.m.kas(actionDeleteDNS, func() error { return p.kas.DNS.Delete(ctx, r.ID) })
 			if errors.Is(err, kasapi.ErrNotFound) {
 				return nil // already gone; the desired state holds
 			}
@@ -363,12 +388,16 @@ func (p *Provider) run(ctx context.Context, ops operations) []error {
 		})
 	}
 	for _, r := range ops.updates {
-		do("update", r, func() error { return p.kas.DNS.Update(ctx, r) })
+		do("update", r, func() error {
+			return p.m.kas(actionUpdateDNS, func() error { return p.kas.DNS.Update(ctx, r) })
+		})
 	}
 	for _, r := range ops.creates {
 		do("create", r, func() error {
-			_, err := p.kas.DNS.Create(ctx, r)
-			return err
+			return p.m.kas(actionAddDNS, func() error {
+				_, err := p.kas.DNS.Create(ctx, r)
+				return err
+			})
 		})
 	}
 	return errs

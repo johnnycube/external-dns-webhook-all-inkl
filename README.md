@@ -37,11 +37,13 @@ All settings are environment variables.
   process environment.
 - **`KAS_AUTH_TYPE`** — `plain` (default) or `sha1`. Many accounts have sha1
   session auth disabled.
-- **`DOMAIN_FILTER`** — comma-separated domains to manage. Empty manages every
-  domain of the account. A filter on a subdomain such as `lan.example.com`
-  still reads the `example.com` zone, because KAS keeps subdomain records in
-  the parent zone.
+- **`DOMAIN_FILTER`** — comma-separated domains to manage. Required — a
+  missing setting would otherwise put every domain of the account under
+  external-dns. A filter on a subdomain such as `lan.example.com` still reads
+  the `example.com` zone, because KAS keeps subdomain records in the parent
+  zone.
 - **`EXCLUDE_DOMAIN_FILTER`** — comma-separated domains to leave alone.
+  Optional.
 - **`ZONE_CACHE_TTL`** — how long the domain list is reused (default `1h`).
   Domains change rarely; caching saves a `get_domains` call per sync.
 - **`REQUEST_TIMEOUT`** — upper bound for one sync or one change set (default
@@ -51,8 +53,8 @@ All settings are environment variables.
   making them.
 - **`WEBHOOK_ADDRESS`** — webhook listen address (default `127.0.0.1:8888`).
   Loopback suffices because external-dns shares the pod's network namespace.
-- **`HEALTH_ADDRESS`** — `/healthz` and `/readyz` listen address (default
-  `:8080`, the port the chart's probes use).
+- **`HEALTH_ADDRESS`** — `/healthz`, `/readyz` and `/metrics` listen address
+  (default `:8080`, the port the chart's probes and ServiceMonitor use).
 - **`LOG_LEVEL`** — `debug`, `info` (default), `warn` or `error`.
 - **`LOG_FORMAT`** — `text` (default) or `json`.
 
@@ -66,21 +68,29 @@ zone. A record that has to change and a value that has to appear become one
 
 - **Zones.** Every KAS domain is one zone; a subdomain has none of its own.
   `app.lan.example.com` becomes the record `app.lan` in `example.com`.
-- **Types.** A, AAAA, CNAME, MX, NS, SRV and TXT. Other types, and records KAS
-  marks read-only such as the default NS set, are neither reported nor
-  touched.
+- **Types.** A, AAAA, CNAME, MX, NS, SRV and TXT. Other types such as CAA and
+  PTR, and records KAS marks read-only such as the default NS set, are
+  neither reported nor touched.
 - **MX and SRV.** The priority goes into `record_aux`; the rest of the target
   into `record_data`.
 - **Host names** are written with a trailing dot — KAS, like a zone file,
   reads a name without one as relative to the zone.
 - **TXT** values are stored without the surrounding quotes and reported with
-  them, the form the external-dns TXT registry writes.
+  them, the form the external-dns TXT registry writes. A value longer than
+  255 characters — one DNS string — is rejected with an error rather than
+  written, since KAS may store it in a form that reads back differently.
 - **TTL.** KAS has no per-record TTL. The webhook drops TTLs and
   provider-specific settings in `AdjustEndpoints`, so external-dns does not
   plan an update on every sync.
 
+- **Duplicates.** Two KAS records with the same name, type and value are one
+  target to external-dns. A change to that name deletes the extra copy.
+
 A failed call does not stop the rest of a change set; the errors are returned
-together and external-dns retries on its next sync.
+together and external-dns retries on its next sync. Reading records is
+all-or-nothing: when one zone cannot be read, the whole read fails and
+external-dns skips that sync rather than plan against a view in which the
+zone's records — its ownership records included — are missing.
 
 ## Rate limits
 
@@ -90,6 +100,27 @@ scope, and a change set one call per record changed — the TXT registry adds an
 ownership record for each managed name. The example values therefore sync
 every 5 minutes instead of every minute, and narrowing `DOMAIN_FILTER` to the
 domains you manage keeps each sync short.
+
+## Metrics
+
+`/metrics` on `HEALTH_ADDRESS` serves Prometheus metrics. With the chart, set
+`serviceMonitor.enabled: true` and it scrapes the webhook container as well.
+The names are stable.
+
+- **`allinkl_webhook_kas_requests_total{action, result}`** — KAS calls by
+  action (`get_domains`, `get_dns_settings`, `add_dns_settings`,
+  `update_dns_settings`, `delete_dns_settings`) and result (`success`,
+  `error`).
+- **`allinkl_webhook_kas_request_duration_seconds{action}`** — histogram of
+  call duration. It includes the wait for the previous call's flood delay,
+  which is most of the time a sync takes.
+- **`allinkl_webhook_operations_total{operation, result}`** — `records` and
+  `apply_changes` calls from external-dns by result. An `error` here is a
+  sync that did not complete.
+- **`allinkl_webhook_build_info{version}`** — always 1.
+- The standard `go_*` and `process_*` metrics.
+
+A dry run makes no KAS calls, so it adds nothing to the KAS metrics.
 
 ## Development
 
@@ -102,10 +133,37 @@ make image    # container image
 The module is not part of the workspace `go.work`; the Makefile sets
 `GOWORK=off`.
 
+## Live test
+
+The unit tests run against a fake KAS. The live test writes real records to
+a KAS zone and checks that each one reads back in the form the webhook plans
+with — a record that reads back differently would be rewritten on every
+sync. It covers A, AAAA, CNAME, MX, NS, SRV, a quoted TXT, a TXT over 255
+characters, a wildcard name and a TXT at the apex, and logs what KAS stored
+for each.
+
+```sh
+export KAS_LOGIN=w0123456
+export KAS_PASSWORD_FILE=~/.config/kas/password   # or KAS_PASSWORD
+export TEST_ZONE_NAME=example.com                  # default openbeehive.org
+make test-live
+```
+
+- **`TEST_ZONE_NAME`** — a zone of the account (default `openbeehive.org`).
+- **`TEST_RECORD_PREFIX`** — the label every test record starts with (default
+  `_edns-verify`). The apex TXT carries it in its value instead.
+- **`KAS_AUTH_TYPE`** — as for the webhook.
+
+Each record is deleted when its case ends, failed or not. A run also deletes
+any record carrying the prefix that an aborted earlier run left behind, so it
+is safe to repeat. It makes about 25 KAS calls and takes a minute or two
+because of the flood delay.
+
 ## Status
 
 Covered by unit tests against a stateful fake of the KAS API. Not yet run
-against a live account. Two behaviours rest on assumptions that need checking
-there: that KAS returns CNAME, MX and NS data with the trailing dot as written,
-and that the SRV priority belongs in `record_aux`, with weight, port and host
-in `record_data`.
+against a live account. The record format rests on assumptions the live test
+settles: that KAS returns CNAME, MX and NS data with the trailing dot as
+written, that the SRV priority belongs in `record_aux` with weight, port and
+host in `record_data`, that TXT values round-trip without their quotes, and
+that wildcard and apex names are stored as written.

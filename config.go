@@ -50,6 +50,11 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if c.login == "" {
 		errs = append(errs, errors.New("KAS_LOGIN is required"))
 	}
+	// Required so that a missing setting cannot put every domain of the
+	// account under external-dns.
+	if len(c.domainFilter) == 0 {
+		errs = append(errs, errors.New("DOMAIN_FILTER is required: the comma-separated domains to manage"))
+	}
 	pw, err := password(getenv)
 	if err != nil {
 		errs = append(errs, err)

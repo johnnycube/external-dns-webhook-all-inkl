@@ -28,7 +28,7 @@ ACTIONLINT  := go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VE
 # Tools are built with this module's toolchain: golangci-lint refuses code that targets a newer Go than it was built with.
 TOOLCHAIN   := $(shell go env GOVERSION)
 
-.PHONY: help tools fmt lint test cover audit build image check-fast check release
+.PHONY: help tools fmt lint test test-live cover audit build image check-fast check release
 
 help: ## list targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*##' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -46,10 +46,15 @@ lint: ## format check, linters, vet, workflow lint
 	golangci-lint fmt --diff
 	golangci-lint run
 	go vet $(PKGS)
+	go vet -tags live $(PKGS)
 	$(ACTIONLINT)
 
 test: ## unit tests with the race detector, shuffled
 	go test -race -shuffle=on $(PKGS)
+
+# GOWORK=off: the live test checks the kasapi version in go.mod, the one the image ships.
+test-live: ## round-trip real records through a KAS zone (KAS_LOGIN, KAS_PASSWORD or KAS_PASSWORD_FILE; TEST_ZONE_NAME, TEST_RECORD_PREFIX); writes and deletes records
+	GOWORK=off go test -tags live -run TestLiveRoundTrip -count=1 -v -timeout 20m ./internal/kasprovider
 
 cover: ## total coverage >= COVER_MIN, plus changed lines >= COVER_MIN when diff-cover is installed
 	mkdir -p coverage
@@ -83,12 +88,13 @@ check-fast: ## before every commit (< 30 s)
 check: lint test cover audit build ## definition of green (< 10 min)
 	fleetlint check --fail-on error
 
-release: ## on a clean main with a CHANGELOG section for V, run check and sign tag vV (make release V=0.1.0); pushing the tag publishes the image
-	@test -n "$(V)" || { echo "usage: make release V=x.y.z"; exit 1; }
+release: ## on a clean main with a CHANGELOG section for V and after the live test passed (LIVE=passed): check, then sign tag vV (make release V=0.2.0 LIVE=passed); pushing the tag publishes the image and the GitHub Release
+	@test -n "$(V)" || { echo "usage: make release V=x.y.z LIVE=passed"; exit 1; }
+	@test "$(LIVE)" = passed || { echo "run make test-live against a KAS zone first (README.md), then: make release V=$(V) LIVE=passed"; exit 1; }
 	@test -z "$$(git status --porcelain)" || { echo "dirty tree"; exit 1; }
 	@test "$$(git branch --show-current)" = "$(MAIN_BRANCH)" || { echo "not on $(MAIN_BRANCH)"; exit 1; }
 	@! git rev-parse -q --verify "refs/tags/v$(V)" >/dev/null || { echo "v$(V) exists"; exit 1; }
 	@grep -q "^## \[$(V)\]" CHANGELOG.md || { echo "CHANGELOG.md has no section for $(V)"; exit 1; }
 	$(MAKE) check
 	git tag -s "v$(V)" -m "v$(V)"
-	@echo "tagged v$(V); push with: git push origin v$(V)"
+	@echo "tagged v$(V); push with: git push origin v$(V) (release.yaml creates the GitHub Release once the image is published)"
