@@ -5,7 +5,7 @@ go 1.27.3
 toolchain go1.27.4
 
 require (
-	github.com/johnnycube/kasapi v0.7.0
+	github.com/johnnycube/kasapi v1.0.0
 	github.com/prometheus/client_golang v1.25.0
 	sigs.k8s.io/external-dns v0.24.0
 )
