@@ -2,7 +2,7 @@ module github.com/johnnycube/external-dns-webhook-all-inkl
 
 go 1.27.3
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require (
 	github.com/johnnycube/kasapi v1.0.0
