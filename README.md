@@ -5,6 +5,8 @@ provider for zones hosted at all-inkl.com. It runs as a sidecar of
 external-dns and manages DNS records through the KAS API, using
 [kasapi](https://github.com/johnnycube/kasapi).
 
+Documentation: <https://allinkl.johanneskueber.com/external-dns/>
+
 Unofficial project, not affiliated with all-inkl.com.
 
 ## Install

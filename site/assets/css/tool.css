@@ -1,0 +1,9 @@
+/* Rules of this site alone, loaded after those of the family. */
+
+/* The name has three parts and the bar of a phone has room for about ninety pixels: the lines stay inside the bar. */
+@media (width < 40rem) {
+  .hextra-nav-container nav > a:first-child span {
+    font-size: 0.8125rem;
+    line-height: 1.15;
+  }
+}

@@ -1,0 +1,137 @@
+# Site configuration of https://allinkl.johanneskueber.com/external-dns/. Build: `hugo --minify` in this directory, check:
+# shared/check.sh. What the four tools for all-inkl.com have in common is family/.
+
+baseURL: https://allinkl.johanneskueber.com/external-dns/
+locale: en
+title: external-dns webhook
+enableRobotsTXT: true
+enableGitInfo: false
+disableKinds: [taxonomy, term, rss]
+
+# versions:begin (written by shared/versions.py, do not edit)
+defaultContentVersion: v0.1 # the latest release, at the root of the site
+versions:
+  v0.1: { weight: 1 }
+  next: { weight: 1000 }
+# versions:end
+
+outputs:
+  home: [html, llms]
+  section: [html, markdown]
+  page: [html, markdown]
+
+module:
+  # Hextra v0.13.0, commit adf732f8d97cb8e149d4aba232a449d41cd9e38c. Pinned in go.mod and go.sum, vendored in _vendor/,
+  # so a build needs no network.
+  imports:
+    - path: github.com/imfing/hextra
+  mounts:
+    # version-mounts:begin (written by shared/versions.py, do not edit)
+    - { source: content, target: content, files: ["! releases/**", "! versions.md"], sites: { matrix: { versions: [next] } } }
+    - { source: versions/v0.1/content, target: content, sites: { matrix: { versions: [v0.1] } } }
+    - { source: content/versions.md, target: content/versions.md, sites: { matrix: { versions: [v0.1] } } }
+    # version-mounts:end
+    # shared/ is what every docs site has (shared/README.md), family/ what the four tools for all-inkl.com share on top of
+    # it (family/README.md). The site's own files win over family/, and family/ over shared/, so the order matters: of
+    # two mounts Hugo takes the first for layouts and the last for assets.
+    - { source: layouts, target: layouts }
+    - { source: family/layouts, target: layouts }
+    - { source: shared/layouts, target: layouts }
+    - { source: shared/assets, target: assets }
+    - { source: family/assets, target: assets }
+    - { source: assets, target: assets }
+    - { source: static, target: static }
+    - { source: family/static, target: static }
+    - { source: family/icons/external-dns, target: static }
+    - { source: family/data/family.yaml, target: data/family.yaml }
+    - { source: shared/licenses, target: static/licenses }
+    - { source: shared/assets/vendor/flexsearch/LICENSE, target: static/licenses/flexsearch-Apache-2.0.txt }
+    - { source: versions/versions.json, target: data/versions.json }
+    - { source: ../LICENSE, target: static/licenses/LICENSE.txt }
+
+markup:
+  goldmark:
+    renderer:
+      unsafe: true
+  highlight:
+    noClasses: false
+
+menu:
+  main:
+    - { name: Docs, pageRef: /docs, weight: 1 }
+    - { name: Search, weight: 8, params: { type: search } }
+    - { name: GitHub, weight: 9, url: "https://github.com/johnnycube/external-dns-webhook-all-inkl", params: { icon: github } }
+  footer:
+    - { name: Docs, pageRef: /docs, weight: 1 }
+    - { name: Versions, pageRef: /versions, weight: 2 }
+    - { name: Source on GitHub, url: "https://github.com/johnnycube/external-dns-webhook-all-inkl", weight: 3 }
+    - { name: Licenses, pageRef: /licences, weight: 4 }
+
+params:
+  # Meta description of the home page and the project's description in the structured data: 80 to 160 characters.
+  description: Webhook provider for external-dns that writes the DNS records of Kubernetes Services, Ingresses and Gateway routes into zones at all-inkl.com.
+  repoURL: https://github.com/johnnycube/external-dns-webhook-all-inkl
+  # The notes of a release, with {version} for 1.2.3; linked from /versions/.
+  releaseURL: https://github.com/johnnycube/external-dns-webhook-all-inkl/releases/tag/v{version}
+  imprintURL: https://johanneskueber.com/imprint/
+  author: { name: Johannes Küber, url: "https://johanneskueber.com/" }
+
+  seo: # documented in shared/layouts/_partials/docs/seo.html and social-image.html
+    homeTitle: external-dns-webhook-all-inkl – external-dns for KAS DNS
+    cardTitle: external-dns for DNS zones at all-inkl.com
+    type: SoftwareApplication
+    # One or two paragraphs for /llms.txt: what it is, for whom, what it needs. Facts only.
+    summary: |
+      external-dns-webhook-all-inkl is a webhook provider for external-dns. It runs as a sidecar in the external-dns pod
+      and manages DNS records in zones at the hosting provider all-inkl.com through the KAS API. external-dns reads the
+      host names from Services, Ingresses, Gateway API routes and DNSEndpoint objects of a Kubernetes cluster and decides
+      what to create, change and delete; the webhook turns that into KAS calls. It handles A, AAAA, CNAME, MX, NS, SRV and
+      TXT records.
+
+      It needs a KAS login without two-factor authentication and external-dns with the webhook provider; the docs use
+      external-dns 0.24. KAS has no TTL per record, so a TTL is dropped. It is tested against a fake of the KAS API
+      and has not been run against a live account. external-dns's own --dry-run does not stop the webhook from writing; its
+      setting DRY_RUN does. The project is unofficial and not affiliated with all-inkl.com.
+    software:
+      codeRepository: https://github.com/johnnycube/external-dns-webhook-all-inkl
+      license: https://spdx.org/licenses/MIT.html
+      name: external-dns-webhook-all-inkl
+      alternateName: external-dns webhook
+      applicationCategory: DeveloperApplication
+      operatingSystem: Linux
+      programmingLanguage: Go
+      softwareRequirements: Kubernetes, external-dns
+      downloadUrl: https://github.com/johnnycube/external-dns-webhook-all-inkl/pkgs/container/external-dns-webhook-all-inkl
+    card: { base: og/card-external-dns.png, font: og/title.ttf, color: "#17241c", x: 80, y: 190, size: 66 }
+
+  # The site's place among the tools for all-inkl.com: hub, kasapi, terraform, cert-manager or external-dns.
+  family: { tool: external-dns }
+
+  navbar:
+    displayTitle: true
+    displayLogo: true
+    logo: { path: favicon.svg, width: 24, height: 24 }
+  page:
+    width: normal
+    contextMenu: { enable: false } # its menu links to outside chat services
+  theme:
+    default: system
+    displayToggle: true
+  footer:
+    enable: true
+    displayCopyright: false
+    displayPoweredBy: false
+    text: external-dns-webhook-all-inkl is licensed under the [MIT License](/licenses/LICENSE.txt).
+  search:
+    enable: true
+    type: flexsearch
+    flexsearch: { version: "0.8.143", js: vendor/flexsearch/flexsearch.bundle.min.js, index: content, tokenize: forward }
+  icons:
+    remote: { enable: false } # would be downloaded during the build
+  externalLinkDecoration: true
+  editURL: { enable: false }
+  displayUpdatedDate: false
+  highlight:
+    copy: { enable: true, display: always }
+  imageZoom: { enable: false }
+  comments: { enable: false }

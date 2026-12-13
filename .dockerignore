@@ -2,8 +2,10 @@
 .git
 .github
 .env*
+.gitea
 bin/
 dist/
 coverage/
 deploy/
+site/
 *.md
