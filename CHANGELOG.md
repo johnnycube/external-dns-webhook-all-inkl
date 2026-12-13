@@ -42,7 +42,7 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
   results, build info, Go runtime and process metrics. All webhook metrics
   carry the `allinkl_webhook_` prefix.
 - A TXT value longer than 255 characters is rejected with an error instead of
-  written.
+  written. The record keeps its old value.
 - `make test-live`: a round-trip test against a real KAS zone that writes,
   reads back and deletes one record per supported form.
 - A GitHub Release for each version tag, with notes from this file and the
