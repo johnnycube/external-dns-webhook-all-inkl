@@ -6,6 +6,7 @@ package kasprovider
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -335,6 +336,125 @@ func TestApplyChangesErrors(t *testing.T) {
 	p2 := newTestProvider(t, f, Config{})
 	if err := p2.ApplyChanges(context.Background(), &plan.Changes{}); err == nil {
 		t.Error("want error when get_domains fails")
+	}
+}
+
+// owned returns the endpoints in the order in which the TXT registry of
+// external-dns sends them: the records, then one ownership record for each.
+func owned(eps ...*endpoint.Endpoint) []*endpoint.Endpoint {
+	out := slices.Clone(eps)
+	for _, ep := range eps {
+		txt := endpoint.NewEndpoint(strings.ToLower(ep.RecordType)+"-"+ep.DNSName, "TXT",
+			`"heritage=external-dns,external-dns/owner=default"`)
+		txt.Labels[endpoint.OwnedRecordLabelKey] = ep.DNSName
+		out = append(out, txt)
+	}
+	return out
+}
+
+// checkOwned fails for every record without an ownership record. external-dns
+// takes such a record for somebody else's and never touches it again.
+func checkOwned(t *testing.T, f *fakeKAS, when string) {
+	t.Helper()
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	marks := map[string]bool{}
+	for _, r := range f.records {
+		marks[r.typ+" "+fqdn(r.name, r.zone)] = true
+	}
+	for _, r := range f.records {
+		name := fqdn(r.name, r.zone)
+		if strings.Contains(r.data, "heritage=external-dns") || marks["TXT "+strings.ToLower(r.typ)+"-"+name] {
+			continue
+		}
+		t.Errorf("%s: %s %s has no ownership record", when, r.typ, name)
+	}
+}
+
+func ownedSet() []*endpoint.Endpoint {
+	return owned(
+		endpoint.NewEndpoint("one.example.org", "A", "192.0.2.1"),
+		endpoint.NewEndpoint("two.example.org", "A", "192.0.2.1", "192.0.2.2"),
+		endpoint.NewEndpoint("two.example.org", "AAAA", "2001:db8::1"),
+		endpoint.NewEndpoint("Three.example.org", "A", "192.0.2.3"),
+		endpoint.NewEndpoint("note.example.org", "TXT", `"hello"`), // a TXT that is no ownership record
+	)
+}
+
+func TestApplyChangesKeepsOwnershipWhenCutOff(t *testing.T) {
+	ctx := context.Background()
+	cname := owned(endpoint.NewEndpoint("one.example.org", "CNAME", "host.example.org"))
+	for cut := range 14 {
+		f := newFakeKAS("example.org")
+		p := newTestProvider(t, f, Config{})
+		step := func(name string, changes *plan.Changes) {
+			t.Helper()
+			f.cutOff, f.maxWrites, f.writes = true, cut, 0
+			_ = p.ApplyChanges(ctx, changes)
+			checkOwned(t, f, fmt.Sprintf("%s cut off after %d calls", name, cut))
+			f.cutOff = false
+			if err := p.ApplyChanges(ctx, changes); err != nil {
+				t.Fatalf("%s, retry: %v", name, err)
+			}
+			checkOwned(t, f, name+", retry")
+		}
+		step("create", &plan.Changes{Create: ownedSet()})
+		if got := len(f.state()); got != 11 {
+			t.Fatalf("%d records after the retry, want 11: %v", got, f.state())
+		}
+		step("switch A to CNAME", &plan.Changes{Delete: owned(endpoint.NewEndpoint("one.example.org", "A", "192.0.2.1")), Create: cname})
+		step("delete", &plan.Changes{Delete: append(ownedSet(), cname...)})
+		if got := f.state(); len(got) != 0 {
+			t.Fatalf("left after the delete: %v", got)
+		}
+	}
+}
+
+// One call that fails must not separate a record from its ownership record
+// either, and must not stop the others.
+func TestApplyChangesKeepsOwnershipWhenOneCallFails(t *testing.T) {
+	ctx := context.Background()
+	f := newFakeKAS("example.org")
+	p := newTestProvider(t, f, Config{})
+
+	f.failRecord = map[string]bool{"TXT a-one": true, "TXT a-three": true}
+	if err := p.ApplyChanges(ctx, &plan.Changes{Create: ownedSet()}); err == nil {
+		t.Fatal("want the error of the ownership record")
+	}
+	checkOwned(t, f, "create")
+	if contains(f.state(), "one.example.org TYPE=A aux=0 192.0.2.1") || contains(f.state(), "three.example.org TYPE=A aux=0 192.0.2.3") || !contains(f.state(), "two.example.org TYPE=A aux=0 192.0.2.1") {
+		t.Errorf("want two.example.org without one and three.example.org, got %v", f.state())
+	}
+
+	f.failRecord = nil
+	if err := p.ApplyChanges(ctx, &plan.Changes{Create: ownedSet()}); err != nil {
+		t.Fatal(err)
+	}
+	f.failRecord = map[string]bool{"A one": true}
+	if err := p.ApplyChanges(ctx, &plan.Changes{Delete: ownedSet()}); err == nil {
+		t.Fatal("want the error of the record")
+	}
+	checkOwned(t, f, "delete")
+	if got := len(f.state()); got != 2 {
+		t.Errorf("want only one.example.org and its ownership record, got %v", f.state())
+	}
+}
+
+// With the filter lan.example.org and no prefix, the ownership record of that
+// name itself lies outside the filter. The record is then refused as well.
+func TestApplyChangesRefusesRecordWithRefusedOwnership(t *testing.T) {
+	f := newFakeKAS("example.org")
+	p := newTestProvider(t, f, Config{DomainFilter: endpoint.NewDomainFilter([]string{"lan.example.org"})})
+	err := p.ApplyChanges(context.Background(), &plan.Changes{Create: owned(
+		endpoint.NewEndpoint("lan.example.org", "A", "192.0.2.1"),
+		endpoint.NewEndpoint("app.lan.example.org", "A", "192.0.2.2"),
+	)})
+	if err == nil || !strings.Contains(err.Error(), "a-lan.example.org: outside the domain filter") {
+		t.Errorf("want an error that names the ownership record, got %v", err)
+	}
+	checkOwned(t, f, "create")
+	if got := len(f.state()); got != 2 {
+		t.Errorf("want only app.lan.example.org and its ownership record, got %v", f.state())
 	}
 }
 
