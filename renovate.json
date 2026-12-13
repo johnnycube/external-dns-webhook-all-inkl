@@ -8,6 +8,9 @@
     ],
     "automerge": true,
     "platformAutomerge": false,
+    "ignorePaths": [
+        "site/**"
+    ],
     "postUpdateOptions": [
         "gomodTidy",
         "gomodUpdateImportPaths"
