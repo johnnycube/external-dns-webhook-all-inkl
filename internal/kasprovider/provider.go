@@ -257,7 +257,9 @@ func collect(changes *plan.Changes, zones []string, filter *endpoint.DomainFilte
 	for _, ep := range changes.UpdateNew {
 		if s, t := c.add(ep); s != nil {
 			s.want = append(s.want, t...)
-			s.exact = true
+			// With a refused target, nothing may go: the old value would be
+			// deleted and the new one not written.
+			s.exact = len(t) == len(ep.Targets)
 		}
 	}
 	for _, ep := range changes.Create {

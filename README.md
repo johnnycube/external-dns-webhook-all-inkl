@@ -143,7 +143,8 @@ The names are stable.
 - **`allinkl_webhook_build_info{version}`** — always 1.
 - The standard `go_*` and `process_*` metrics.
 
-A dry run makes no KAS calls, so it adds nothing to the KAS metrics.
+A dry run still reads the zones, and those KAS calls are counted. It writes nothing,
+so the counters of the writing actions stay as they are.
 
 ## Development
 

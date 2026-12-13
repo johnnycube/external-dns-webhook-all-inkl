@@ -525,6 +525,45 @@ func TestApplyChangesRejectsLongTXT(t *testing.T) {
 	}
 }
 
+// TestApplyChangesKeepsWhatARefusedUpdateWouldReplace checks that an update
+// with a refused target deletes nothing: the old value stays until the new one
+// can be written, and accepted targets of the same record are added.
+func TestApplyChangesKeepsWhatARefusedUpdateWouldReplace(t *testing.T) {
+	f := seeded()
+	p := newTestProvider(t, f, Config{})
+	ctx := context.Background()
+	if err := p.ApplyChanges(ctx, &plan.Changes{
+		Create: []*endpoint.Endpoint{endpoint.NewEndpoint("grows.example.com", "TXT", `"old"`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	long := `"` + strings.Repeat("x", maxTXTLength+1) + `"`
+	for _, targets := range [][]string{{long}, {`"new"`, long}} {
+		err := p.ApplyChanges(ctx, &plan.Changes{
+			UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("grows.example.com", "TXT", targets...)},
+		})
+		if err == nil || !strings.Contains(err.Error(), "grows.example.com: TXT value of 256 characters") {
+			t.Errorf("want the long TXT rejected, got %v", err)
+		}
+		if !contains(f.state(), "grows.example.com TYPE=TXT aux=0 old") {
+			t.Errorf("targets %.20q: the old value is gone: %v", targets, f.state())
+		}
+	}
+	if !contains(f.state(), "grows.example.com TYPE=TXT aux=0 new") {
+		t.Error("the accepted target was not written")
+	}
+
+	if err := p.ApplyChanges(ctx, &plan.Changes{
+		UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("grows.example.com", "TXT", `"new"`)},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if contains(f.state(), "grows.example.com TYPE=TXT aux=0 old") {
+		t.Error("an update without a refused target must replace the old value")
+	}
+}
+
 func TestMetrics(t *testing.T) {
 	f := seeded()
 	reg := prometheus.NewRegistry()
