@@ -15,6 +15,18 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 - `ApplyChanges` refuses names outside `DOMAIN_FILTER` and
   `EXCLUDE_DOMAIN_FILTER`. Until now only reading was filtered, and a request
   could change any record in a zone the filter touches.
+- `deploy/external-dns-values.yaml` sets `txtPrefix`, so the domain itself can
+  be managed, and `managedRecordTypes`, so external-dns writes no CNAME beside
+  your own MX, SRV, TXT or NS records. Names with such records get no A or AAAA
+  record from external-dns either. Do not take over `txtPrefix` for an
+  external-dns that already manages records.
+
+### Fixed
+
+- The container did not start with the official chart and
+  `deploy/external-dns-values.yaml` ("image has non-numeric user"). The image
+  names its user by number, and the values set `runAsUser` and `runAsGroup`,
+  which helps images up to v0.1.0 too.
 
 ### Added
 

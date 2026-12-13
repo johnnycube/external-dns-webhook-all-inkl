@@ -19,7 +19,9 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 FROM gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/external-dns-webhook-allinkl /usr/local/bin/external-dns-webhook-allinkl
-USER nonroot:nonroot
+# By number: Kubernetes cannot tell that a user given by name is not root and
+# refuses to start the container under runAsNonRoot.
+USER 65532:65532
 # 8888 serves the webhook protocol on loopback for the external-dns container; 8080 the health probes.
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/external-dns-webhook-allinkl"]
