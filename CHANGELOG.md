@@ -12,6 +12,28 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 - Image tags: a release `vX.Y.Z` publishes `vX.Y.Z`, `vX.Y`, `vX` and
   `latest`. Builds from `main` get only `sha-<short>`, so `latest` is the
   newest release rather than the newest commit.
+- `ApplyChanges` refuses names outside `DOMAIN_FILTER` and
+  `EXCLUDE_DOMAIN_FILTER`. Until now only reading was filtered, and a request
+  could change any record in a zone the filter touches.
+- A record whose ownership record is refused or fails is not written. Until now
+  it was, and external-dns never updated or deleted it again. This concerns the
+  domain itself when external-dns runs without a `txtPrefix`: instead of one
+  record without an owner there is an error at every sync.
+- `deploy/external-dns-values.yaml` sets `txtPrefix`, so the domain itself can
+  be managed, and `managedRecordTypes`, so external-dns writes no CNAME beside
+  your own MX, SRV, TXT or NS records. Names with such records get no A or AAAA
+  record from external-dns either. Do not take over `txtPrefix` for an
+  external-dns that already manages records.
+
+### Fixed
+
+- The container did not start with the official chart and
+  `deploy/external-dns-values.yaml` ("image has non-numeric user"). The image
+  names its user by number, and the values set `runAsUser` and `runAsGroup`,
+  which helps images up to v0.1.0 too.
+- A change set that was cut off, or a single failed call, left records without
+  their ownership record. Ownership records are now created first and deleted
+  last, and stay when their record could not be deleted.
 
 ### Added
 

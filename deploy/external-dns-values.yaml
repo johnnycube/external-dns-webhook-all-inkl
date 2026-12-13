@@ -28,6 +28,12 @@ provider:
       # reports it to external-dns on startup.
       - name: DOMAIN_FILTER
         value: example.com
+    # The chart asks for a user that is not root. Images up to v0.1.0 name
+    # theirs without a number, and Kubernetes does not start them without
+    # these two lines.
+    securityContext:
+      runAsUser: 65532
+      runAsGroup: 65532
     # The chart's default probes call /healthz on port 8080, which is where
     # the webhook serves its health endpoint and /metrics (HEALTH_ADDRESS).
 
@@ -38,11 +44,25 @@ provider:
 domainFilters:
   - example.com
 
+# external-dns ignores the types that are not listed here, also when it looks
+# for conflicts. Without MX, SRV, TXT and NS it writes a CNAME beside your own
+# records of the same name, which can break mail for it. CAA and read-only
+# records stay invisible: never point such a name at a host name.
+# The price: a name that has an MX, SRV, TXT or NS record of your own gets
+# nothing from external-dns, no A or AAAA record either, and only its debug log
+# says so. Enter the address of such a name in the KAS panel.
+managedRecordTypes: [A, AAAA, CNAME, MX, SRV, TXT, NS]
+
 # The TXT registry marks the records this external-dns instance owns. Every
 # owned record costs a second KAS record, and every KAS call costs a
 # flood-protection delay, so sync less often than the 1m default.
 registry: txt
 txtOwnerId: my-cluster
+# Puts the ownership record of example.com itself at edns-a.example.com. With
+# the default, a-example.com, it would lie outside the zone and the domain
+# itself could not be managed. Do not change it later: external-dns would no
+# longer recognize its records.
+txtPrefix: "edns-%{record_type}."
 interval: 5m
 policy: upsert-only
 

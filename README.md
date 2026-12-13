@@ -86,11 +86,34 @@ zone. A record that has to change and a value that has to appear become one
 - **Duplicates.** Two KAS records with the same name, type and value are one
   target to external-dns. A change to that name deletes the extra copy.
 
+A name outside `DOMAIN_FILTER` is never reported to external-dns, and a change
+to it is refused with an error.
+
+**Ownership.** external-dns marks its records with TXT records and takes a
+record without one for somebody else's, for good. The webhook therefore leaves
+no record without the mark external-dns sends for it: marks are written first
+and deleted last, a record is not written when its mark was refused or failed,
+and a mark stays when its record could not be deleted. The next sync tries
+again. If one of two records of a name, say the A beside an AAAA, could not be
+deleted, the mark of the other can stay behind; it does no harm as long as you
+do not create that record by hand.
+
+Use external-dns 0.18 or newer. Older versions write two marks for each record;
+without a prefix, one of the two for the domain itself lies outside the zone,
+and the webhook then refuses the record.
+
+The mark of `example.com` itself is `a-example.com` by default, which lies
+outside the zone, so the domain itself cannot be managed. The same holds for
+the name of a filter on a subdomain. Set `txtPrefix: "edns-%{record_type}."` in
+external-dns before its first sync, as the example values do; a later change
+orphans the existing records.
+
 A failed call does not stop the rest of a change set; the errors are returned
-together and external-dns retries on its next sync. Reading records is
-all-or-nothing: when one zone cannot be read, the whole read fails and
-external-dns skips that sync rather than plan against a view in which the
-zone's records — its ownership records included — are missing.
+together and external-dns retries on its next sync.
+
+Reading records is all-or-nothing: when one zone cannot be read, the whole read
+fails and external-dns skips that sync rather than plan against a view in which
+the zone's records — its ownership records included — are missing.
 
 ## Rate limits
 

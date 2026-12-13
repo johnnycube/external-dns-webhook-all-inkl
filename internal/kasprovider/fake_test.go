@@ -32,6 +32,13 @@ type fakeKAS struct {
 	nextID  int
 	calls   map[string]int
 	fail    map[string]string // action -> fault code
+	// failRecord fails every write to these records, named as "TYPE name".
+	failRecord map[string]bool
+	// cutOff makes every write after maxWrites fail, like a change set that
+	// is cut off.
+	cutOff    bool
+	maxWrites int
+	writes    int
 }
 
 func newFakeKAS(domains ...string) *fakeKAS {
@@ -91,6 +98,19 @@ func (f *fakeKAS) handle(action string, p map[string]any) (string, string) {
 	f.calls[action]++
 	if code := f.fail[action]; code != "" {
 		return "", code
+	}
+	if action == "add_dns_settings" || action == "update_dns_settings" || action == "delete_dns_settings" {
+		typ, name := str(p, "record_type"), str(p, "record_name")
+		if r, ok := f.records[str(p, "record_id")]; ok {
+			typ, name = r.typ, r.name
+		}
+		if f.failRecord[typ+" "+name] {
+			return "", "refused"
+		}
+		if f.cutOff && f.writes >= f.maxWrites {
+			return "", "cut_off"
+		}
+		f.writes++
 	}
 	switch action {
 	case "get_domains":
