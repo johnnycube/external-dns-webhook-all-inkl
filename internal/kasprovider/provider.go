@@ -220,7 +220,7 @@ func (p *Provider) ApplyChanges(ctx context.Context, changes *plan.Changes) (err
 	if err != nil {
 		return err
 	}
-	sets, errs := collect(changes, zones)
+	sets, errs := collect(changes, zones, p.filter)
 
 	current := map[string][]kasapi.DNSRecord{}
 	for _, s := range sets {
@@ -242,9 +242,10 @@ func (p *Provider) ApplyChanges(ctx context.Context, changes *plan.Changes) (err
 	return errors.Join(errs...)
 }
 
-// collect turns a change set into rrsets keyed by zone, name and type.
-func collect(changes *plan.Changes, zones []string) ([]*rrset, []error) {
-	c := collector{zones: zones, byKey: map[string]*rrset{}}
+// collect turns a change set into rrsets keyed by zone, name and type. Names
+// outside filter are errors.
+func collect(changes *plan.Changes, zones []string, filter *endpoint.DomainFilter) ([]*rrset, []error) {
+	c := collector{zones: zones, filter: filter, byKey: map[string]*rrset{}}
 	for _, ep := range changes.Delete {
 		if s, t := c.add(ep); s != nil {
 			s.remove = append(s.remove, t...)
@@ -271,16 +272,23 @@ func collect(changes *plan.Changes, zones []string) ([]*rrset, []error) {
 // collector accumulates rrsets in first-seen order, plus the errors of
 // endpoints that cannot be placed or parsed.
 type collector struct {
-	zones []string
-	byKey map[string]*rrset
-	order []string
-	errs  []error
+	zones  []string
+	filter *endpoint.DomainFilter
+	byKey  map[string]*rrset
+	order  []string
+	errs   []error
 }
 
 // add returns the rrset for ep and its canonical targets. Targets that do not
-// parse are recorded as errors and left out; an endpoint outside every zone
-// yields a nil rrset.
+// parse are recorded as errors and left out; an endpoint outside the domain
+// filter or outside every zone yields a nil rrset. external-dns applies the
+// filter as well, but Records never reports a name outside it, so a change to
+// one would hit records external-dns has not seen.
 func (c *collector) add(ep *endpoint.Endpoint) (*rrset, []string) {
+	if !c.filter.Match(ep.DNSName) {
+		c.errs = append(c.errs, fmt.Errorf("%s: outside the domain filter", ep.DNSName))
+		return nil, nil
+	}
 	zone, name, err := splitName(ep.DNSName, c.zones)
 	if err != nil {
 		c.errs = append(c.errs, err)

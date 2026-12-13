@@ -39,8 +39,8 @@ of the external-dns plan therefore compare equal once a change is applied.
 `ApplyChanges` groups the change set into rrsets (zone, name, type) with the
 targets to remove and the targets that must exist, reads every affected zone
 once, and plans calls against that state. Targets that cannot be written —
-one that does not parse, a TXT value over 255 characters — become errors
-before any call:
+one that does not parse, a TXT value over 255 characters, a name outside the
+domain filter — become errors before any call:
 
 1. records to drop and values to add are paired into `update_dns_settings`;
 2. the remaining stale records are deleted;

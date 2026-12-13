@@ -12,6 +12,9 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 - Image tags: a release `vX.Y.Z` publishes `vX.Y.Z`, `vX.Y`, `vX` and
   `latest`. Builds from `main` get only `sha-<short>`, so `latest` is the
   newest release rather than the newest commit.
+- `ApplyChanges` refuses names outside `DOMAIN_FILTER` and
+  `EXCLUDE_DOMAIN_FILTER`. Until now only reading was filtered, and a request
+  could change any record in a zone the filter touches.
 
 ### Added
 

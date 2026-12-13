@@ -338,6 +338,36 @@ func TestApplyChangesErrors(t *testing.T) {
 	}
 }
 
+// The filter limits what is written too, not only what is read: a request
+// for another name of the same zone must change nothing.
+func TestApplyChangesRefusesNamesOutsideFilter(t *testing.T) {
+	f := seeded()
+	before := f.state()
+	p := newTestProvider(t, f, Config{DomainFilter: endpoint.NewDomainFilterWithExclusions(
+		[]string{"lan.example.com"}, []string{"secret.lan.example.com"})})
+	err := p.ApplyChanges(context.Background(), &plan.Changes{
+		Delete:    []*endpoint.Endpoint{endpoint.NewEndpoint("example.com", "MX", "10 mail.example.com")},
+		UpdateNew: []*endpoint.Endpoint{endpoint.NewEndpoint("www.example.com", "A", "192.0.2.99")},
+		Create:    []*endpoint.Endpoint{endpoint.NewEndpoint("x.secret.lan.example.com", "A", "192.0.2.5")},
+	})
+	if err == nil {
+		t.Fatal("want an error")
+	}
+	for _, name := range []string{"example.com:", "www.example.com:", "x.secret.lan.example.com:"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error does not name %s %v", name, err)
+		}
+	}
+	if got := f.state(); !reflect.DeepEqual(got, before) {
+		t.Errorf("records changed:\n got %v\nwant %v", got, before)
+	}
+	if err := p.ApplyChanges(context.Background(), &plan.Changes{
+		Create: []*endpoint.Endpoint{endpoint.NewEndpoint("app.lan.example.com", "A", "192.0.2.5")},
+	}); err != nil || !contains(f.state(), "app.lan.example.com TYPE=A aux=0 192.0.2.5") {
+		t.Errorf("a name inside the filter must be written, err = %v", err)
+	}
+}
+
 func TestApplyChangesDeleteAlreadyGone(t *testing.T) {
 	f := seeded()
 	p := newTestProvider(t, f, Config{})

@@ -86,6 +86,9 @@ zone. A record that has to change and a value that has to appear become one
 - **Duplicates.** Two KAS records with the same name, type and value are one
   target to external-dns. A change to that name deletes the extra copy.
 
+A name outside `DOMAIN_FILTER` is never reported to external-dns, and a change
+to it is refused with an error.
+
 A failed call does not stop the rest of a change set; the errors are returned
 together and external-dns retries on its next sync. Reading records is
 all-or-nothing: when one zone cannot be read, the whole read fails and
