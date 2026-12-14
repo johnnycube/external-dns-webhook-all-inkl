@@ -24,7 +24,12 @@ the host of a CNAME, MX or NS record with the dot it was given, that the priorit
 on every run and changes the record again and again. Watch the log of the webhook for the same `action=update` line in
 every interval.
 
-The webhook sends TXT values of any length. How KAS stores one of more than 255 characters is not known.
+A TXT value of more than 255 characters, such as many DKIM keys, is refused with
+[an error](/docs/troubleshooting#txt-value-of-300-characters-the-limit-is-255-one-dns-string). How KAS stores one is not
+known. Enter such a record in the KAS panel.
+
+If a TXT record that external-dns owns grows beyond 255 characters, an SPF record for example, the old value stays in the
+zone and the error comes back in every run until the new value is short enough.
 
 ## MX, SRV, TXT and NS records
 

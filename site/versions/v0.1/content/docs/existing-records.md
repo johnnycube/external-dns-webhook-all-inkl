@@ -55,25 +55,26 @@ record
 
 ## Write the ownership record
 
-The name is the type in lower case, a hyphen, and the name of the record. For the A record `mail`:
+With the `txtPrefix` of the [installation](/docs/getting-started#write-valuesyaml), the name is `edns-`, the type in lower
+case, a dot, and the name of the record. For the A record `mail`:
 
 ```console
-$ kascli create dnsrecord --zone example.org --name a-mail \
+$ kascli create dnsrecord --zone example.org --name edns-a.mail \
 > --type TXT --data 'heritage=external-dns,external-dns/owner=my-cluster'
 dnsrecord/1003 created
 ```
 
 `my-cluster` is your `txtOwnerId`. You can also enter the record in the KAS panel. Write the value without quotation
-marks. If you use a [`txtPrefix`](/docs/ownership#records-for-the-domain-itself), the name changes with it:
-`edns-a.mail` for the prefix on that page.
+marks. If your external-dns runs without a [`txtPrefix`](/docs/ownership#records-for-the-domain-itself), the name is the
+type, a hyphen and the name of the record: `a-mail`.
 
-A name with an A and an AAAA record needs two, `a-mail` and `aaaa-mail`.
+A name with an A and an AAAA record needs two, `edns-a.mail` and `edns-aaaa.mail`.
 
 ## Hand over the domain itself
 
-The A record of `example.org` can be handed over only with a `txtPrefix`, because without one its ownership record
-[would lie outside the zone](/docs/ownership#records-for-the-domain-itself). With `txtPrefix: "edns-%{record_type}."` it is
-named `edns-a`, without anything after it:
+The ownership record of the A record of `example.org` itself is named `edns-a`, without anything after it. This needs the
+`txtPrefix`, because without one the record
+[would lie outside the zone](/docs/ownership#records-for-the-domain-itself):
 
 ```console
 $ kascli create dnsrecord --zone example.org --name edns-a \
@@ -102,6 +103,6 @@ From now on the record follows the cluster. Under `policy: sync` that includes i
 
 ## Give a name back
 
-Delete the ownership record, `a-mail`. external-dns stops managing the name, and the record stays as it is. Remove the
+Delete the ownership record, `edns-a.mail`. external-dns stops managing the name, and the record stays as it is. Remove the
 Ingress or its host as well. If the record is deleted later while the Ingress is still there, external-dns creates it
 again.

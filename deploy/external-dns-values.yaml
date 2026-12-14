@@ -12,7 +12,7 @@ provider:
   webhook:
     image:
       repository: ghcr.io/johnnycube/external-dns-webhook-all-inkl
-      tag: v0.1.0
+      tag: v0.1.1
     env:
       - name: KAS_LOGIN
         valueFrom:

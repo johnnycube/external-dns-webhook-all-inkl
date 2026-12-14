@@ -95,6 +95,7 @@ spec:
             - --policy=upsert-only
             - --registry=txt
             - --txt-owner-id=my-cluster
+            - --txt-prefix=edns-%{record_type}.
             - --interval=5m
             - --webhook-provider-read-timeout=1m
             - --webhook-provider-write-timeout=5m
@@ -111,7 +112,7 @@ spec:
             capabilities:
               drop: [ALL]
         - name: webhook
-          image: ghcr.io/johnnycube/external-dns-webhook-all-inkl:v0.1.0
+          image: ghcr.io/johnnycube/external-dns-webhook-all-inkl:v{{< version >}}
           env:
             - name: KAS_LOGIN
               valueFrom:
@@ -161,5 +162,8 @@ twice.
 For [Gateway API routes](/docs/sources#gateway-api) or [DNSEndpoint objects](/docs/record-types#mx-srv-txt-and-ns-records)
 external-dns needs more rights than this ClusterRole has, and the CRD of `DNSEndpoint`. The chart adds both for
 the sources you list. `helm template` with the [values of the chart](/docs/getting-started#write-valuesyaml) prints its manifests.
+
+If external-dns has written to the zone before, [keep the prefix it
+had](/docs/getting-started#if-external-dns-has-written-to-the-zone-before) instead of `--txt-prefix` above.
 
 Continue with the [dry run](/docs/getting-started#look-at-a-dry-run).

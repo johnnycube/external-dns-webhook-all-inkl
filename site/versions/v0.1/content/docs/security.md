@@ -70,13 +70,13 @@ Everybody who may create an Ingress, a Service or a route in the cluster can pub
 |---|---|---|
 | out, webhook | TCP 443 | `kasapi.kasserver.com`, the KAS API |
 | out, both | UDP and TCP 53 | the DNS server of the cluster |
-| in, webhook | TCP 8080 | `/healthz` and `/readyz` for the kubelet |
+| in, webhook | TCP 8080 | `/healthz` and `/readyz` for the kubelet, `/metrics` for your monitoring |
 | in, external-dns | TCP 7979 | `/healthz` for the kubelet, `/metrics` for your monitoring |
 | inside the pod | TCP 8888, on 127.0.0.1 | external-dns calls the webhook |
 | out, external-dns | TCP 443 | the Kubernetes API |
 
 Leave `WEBHOOK_ADDRESS` on the loopback interface. The protocol has no login, and the webhook writes what it is sent, to
-every zone it has loaded.
+every name inside `DOMAIN_FILTER`.
 
 The webhook takes a proxy from `HTTPS_PROXY` and `NO_PROXY`. It accepts TLS 1.2 or newer.
 
@@ -86,35 +86,35 @@ The release workflow on GitHub signs the image without a key of its own, through
 [cosign](https://docs.sigstore.dev/cosign/system_config/installation/):
 
 ```sh
-cosign verify ghcr.io/johnnycube/external-dns-webhook-all-inkl:v0.1.0 \
-  --certificate-identity 'https://github.com/johnnycube/external-dns-webhook-all-inkl/.github/workflows/docker.yaml@refs/tags/v0.1.0' \
+cosign verify ghcr.io/johnnycube/external-dns-webhook-all-inkl:v{{< version >}} \
+  --certificate-identity 'https://github.com/johnnycube/external-dns-webhook-all-inkl/.github/workflows/docker.yaml@refs/tags/v{{< version >}}' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
 The output begins like this and ends with the digest that was signed:
 
 ```text
-Verification for ghcr.io/johnnycube/external-dns-webhook-all-inkl:v0.1.0 --
+Verification for ghcr.io/johnnycube/external-dns-webhook-all-inkl:v{{< version >}} --
 The following checks were performed on each of these signatures:
   - The cosign claims were validated
   - Existence of the claims in the transparency log was verified offline
   - The code-signing certificate was verified using trusted certificate authority certificates
 ```
 
-To run exactly this image, pin the digest in the values of the chart:
+To run exactly this image, pin that digest, `docker-manifest-digest` in the output, in the values of the chart:
 
 ```yaml {filename="values.yaml"}
 provider:
   webhook:
     image:
-      tag: v0.1.0@sha256:8a897ec95fb661c3b292dae21a7380ec2fdbd9922dfc5e6baaefbcabb5d30dc0
+      tag: v{{< version >}}@sha256:<digest>
 ```
 
 The image also has a build provenance:
 
 ```sh
 gh attestation verify -R johnnycube/external-dns-webhook-all-inkl \
-  oci://ghcr.io/johnnycube/external-dns-webhook-all-inkl:v0.1.0
+  oci://ghcr.io/johnnycube/external-dns-webhook-all-inkl:v{{< version >}}
 ```
 
 It is built for `linux/amd64` and `linux/arm64`, contains one binary and no shell, and runs as the user 65532.
