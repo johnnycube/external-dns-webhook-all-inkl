@@ -15,7 +15,7 @@ LICENSES    ?= MIT,Apache-2.0,BSD-2-Clause,BSD-3-Clause,ISC
 export GOWORK := off
 # Each pin carries a `# renovate:` comment so Renovate bumps it (customManagers:makefileVersions).
 # renovate: datasource=go depName=github.com/golangci/golangci-lint/v2
-GOLANGCI_VERSION    ?= v2.15.0
+GOLANGCI_VERSION    ?= v2.16.0
 # renovate: datasource=go depName=golang.org/x/vuln
 GOVULNCHECK_VERSION ?= v1.10.0
 # renovate: datasource=go depName=github.com/boumenot/gocover-cobertura
