@@ -12,19 +12,19 @@ record: web
 
 ## Not yet run against a live account
 
-Version 0.1.0 is tested against a fake of the KAS API, with external-dns 0.24 in a real cluster. Nobody has run it
-against a live all-inkl account yet. Begin with `DRY_RUN`, then with a zone that nothing depends on.
+The webhook is tested with external-dns 0.24 against a fake of the KAS API. Nobody has run it against a live all-inkl
+account yet. Begin with `DRY_RUN`, then with a zone that nothing depends on.
 
 ## What it does to a zone
 
 An Ingress for `app.example.org` and a Service for `shop.example.org` become these records:
 
 ```text
-NAME         TYPE    DATA
-app          A       192.0.2.80
-a-app        TXT     heritage=external-dns,external-dns/owner=my-cluster,external-dns/resource=ingress/default/app
-shop         CNAME   example.org.
-cname-shop   TXT     heritage=external-dns,external-dns/owner=my-cluster,external-dns/resource=service/default/shop
+NAME              TYPE    DATA
+edns-a.app        TXT     heritage=external-dns,external-dns/owner=my-cluster,external-dns/resource=ingress/default/app
+app               A       192.0.2.80
+edns-cname.shop   TXT     heritage=external-dns,external-dns/owner=my-cluster,external-dns/resource=service/default/shop
+shop              CNAME   example.org.
 ```
 
 The TXT records say [who owns a name](/docs/ownership). external-dns changes and deletes no record without one. You can

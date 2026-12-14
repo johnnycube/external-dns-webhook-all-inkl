@@ -2,7 +2,7 @@
 title: Troubleshooting external-dns with all-inkl.com
 linkTitle: Troubleshooting
 weight: 120
-description: Messages of external-dns and the all-inkl.com webhook, such as "failed to connect to webhook", "is in none of the KAS zones" and flood_protection, with causes.
+description: Messages of external-dns and the all-inkl.com webhook, such as "failed to connect to webhook", "outside the domain filter" and flood_protection, with causes.
 ---
 
 When a run fails, external-dns only logs a status code. The reason is in the log of the other container,
@@ -20,7 +20,8 @@ Error: container has runAsNonRoot and image has non-numeric user (nonroot), cann
 ```
 
 The pod shows `CreateContainerConfigError`. The chart demands a user other than root, and Kubernetes cannot tell that from
-the name `nonroot` in the image. Give it the number, under `provider.webhook` in the values:
+the name `nonroot` in the image of version 0.1.0. Newer images name their user by its number. If you have to stay on 0.1.0,
+give the number under `provider.webhook` in the values:
 
 ```yaml {filename="values.yaml"}
 provider:
@@ -29,8 +30,6 @@ provider:
       runAsUser: 65532
       runAsGroup: 65532
 ```
-
-The file `deploy/external-dns-values.yaml` of the repository at v0.1.0 lacks these lines.
 
 ## failed to connect to webhook: connection refused
 
@@ -41,10 +40,20 @@ level=fatal msg="failed to connect to webhook: Get \"http://localhost:8888\": di
 The webhook does not run. external-dns tries five times in a few seconds and then exits. Right after the start of the
 pod, one restart of external-dns is harmless. If it goes on, look at the log and the events of the container `webhook`.
 
+## DOMAIN_FILTER is required
+
+```text
+2026/12/13 19:34:10 ERROR webhook exited error="DOMAIN_FILTER is required: the comma-separated domains to manage"
+```
+
+The webhook has no domains to manage, and external-dns reports `failed to connect to webhook`. Name them in
+[`DOMAIN_FILTER`](/docs/what-it-changes#the-domain-filter), in the environment of the webhook. The `domainFilters` of
+external-dns do not replace it. Version 0.1.0 started without it.
+
 ## KAS_LOGIN is required
 
 ```text
-2026/12/13 01:09:08 ERROR webhook exited error="KAS_LOGIN is required\nKAS_PASSWORD or KAS_PASSWORD_FILE is required"
+2026/12/13 19:34:10 ERROR webhook exited error="KAS_LOGIN is required\nDOMAIN_FILTER is required: the comma-separated domains to manage\nKAS_PASSWORD or KAS_PASSWORD_FILE is required"
 ```
 
 The webhook lists everything that is wrong with its [variables](/docs/configuration) in one message, separated by `\n`.
@@ -79,18 +88,35 @@ external-dns logs this whenever it has nothing to do, also when it does not cons
 
 `logLevel: debug` in the values shows what external-dns finds and what it skips.
 
+## outside the domain filter
+
+```text
+level=error msg="Failed to apply changes: a-example.org: outside the domain filter"
+```
+
+The webhook refuses a change to a name that does not match [`DOMAIN_FILTER`](/docs/what-it-changes#the-domain-filter). With
+`a-`, `aaaa-` or `cname-` before the domain, external-dns wanted to write the ownership record of the domain itself. That
+needs a [`txtPrefix`](/docs/ownership#records-for-the-domain-itself). If external-dns already manages other records without
+one, leave the domain itself out instead, and enter its record in the KAS panel.
+
+## skipped: its ownership record could not be written
+
+```text
+level=WARN msg="skipped: its ownership record could not be written" action=create zone=example.org name=app type=A
+```
+
+The webhook does not write a record without its [ownership record](/docs/ownership#when-an-ownership-record-is-missing).
+Another line names the cause, either a `KAS call failed` for the TXT record or `outside the domain filter`. The next run
+tries both again. `the record it marks could not be deleted` is the same for a deletion.
+
 ## is in none of the KAS zones
 
 ```text
-level=error msg="Failed to apply changes: a-example.org is in none of the KAS zones [example.org]"
-level=error msg="Failed to apply changes: app.example.org is in none of the KAS zones []"
+level=error msg="Failed to apply changes: app.example.org is in none of the KAS zones []\nedns-a.app.example.org is in none of the KAS zones []"
 ```
 
-With `a-` or `cname-` before the domain, external-dns wanted to write the ownership record of the domain itself. That
-needs a [`txtPrefix`](/docs/ownership#records-for-the-domain-itself).
-
-With empty brackets, the KAS login has no domain that matches the filter. Perhaps the domain belongs to another account or
-subaccount. The list of domains is kept for an hour: if you have just added the domain in KAS, restart the pod.
+The KAS login has no domain that matches the filter. Perhaps the domain belongs to another account or subaccount. The list
+of domains is kept for an hour: if you have just added the domain in KAS, restart the pod.
 
 ## Client.Timeout exceeded while awaiting headers
 
@@ -104,12 +130,11 @@ external-dns waited 15 seconds, its default, and KAS needs longer. Raise
 ## KAS call failed: context deadline exceeded
 
 ```text
-level=ERROR msg="KAS call failed" action=create zone=example.org name=a-app type=TXT … error="creating DNS record TXT a-app.example.org: context deadline exceeded"
+level=ERROR msg="KAS call failed" action=create zone=example.org name=app type=A data=192.0.2.80 id="" error="creating DNS record A app.example.org: context deadline exceeded"
 ```
 
-The change set took longer than `REQUEST_TIMEOUT`. If the line is about a TXT record, its name now has no owner, and
-external-dns will not repair that. [Raise the timeout](/docs/sync-interval#the-first-run-with-many-names), then
-[repair the names](/docs/ownership#when-an-ownership-record-is-missing) that the log lists.
+The change set took longer than `REQUEST_TIMEOUT`. The next run writes what is missing. If it happens in every run,
+[raise the timeout](/docs/sync-interval#the-first-run-with-many-names).
 
 ## kasapi: flood_protection
 
@@ -126,8 +151,9 @@ KAS refused the call four times in a row, because another program is using the s
 level=error msg="Failed to do run once: soft error\nfailed to apply changes with code 500 (consecutive soft errors: 1)"
 ```
 
-At least one call of the change set failed, the others were carried out. The log of the webhook names each one. `failed
-to get records with code 500` is the same for reading; nothing is changed in such a run.
+At least one call of the change set failed or one record was refused, the others were carried out. The log of the webhook
+names each one, and the next run tries again. `failed to get records with code 500` is the same for reading; nothing is
+changed in such a run.
 
 ## No changes to DNS records will be made
 
@@ -138,6 +164,16 @@ webhook. Use [`DRY_RUN`](/docs/what-it-changes#dry-run) of the webhook.
 
 The target of a name has changed its type under `policy: upsert-only`, which
 [does not delete the old record](/docs/what-it-changes#policies). Delete it by hand together with its ownership record.
+
+## TXT value of 300 characters: the limit is 255, one DNS string
+
+```text
+level=error msg="Failed to apply changes: k._domainkey.example.org: TXT value of 300 characters: the limit is 255, one DNS string"
+```
+
+The webhook [writes no longer TXT value](/docs/record-types). Enter the record in the KAS panel and take it out of the
+`DNSEndpoint`. The error comes back in every run until then. Delete the ownership record too if external-dns has written one,
+`edns-txt.k._domainkey` in this example.
 
 ## Skipping endpoint due to invalid configuration
 

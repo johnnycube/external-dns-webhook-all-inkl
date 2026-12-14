@@ -16,7 +16,7 @@ With the TXT registry (`registry: txt`), none of these are changed or deleted:
 - every record without an [ownership record](/docs/ownership) of this external-dns, whatever its type;
 - CAA and all other types the webhook does not know;
 - records that KAS marks as not changeable or not deletable, such as its default NS records;
-- zones that do not match the domain filter.
+- every name outside the [domain filter](#the-domain-filter).
 
 If the cluster wants a name that has an A, AAAA or CNAME record which external-dns does not own, nothing is written. With
 `logLevel: debug`, external-dns [says which](/docs/existing-records#find-the-names-that-are-taken). For the other types
@@ -43,8 +43,8 @@ neither changes nor deletes them. The setting has limits:
 
 - CAA records, other types the webhook does not know, and records that KAS marks as read-only stay invisible. A CNAME can
   still be written beside them.
-- A name with only an MX or TXT record gets no A record either, though DNS would allow it. Create the A record by hand and
-  [hand it over](/docs/existing-records#write-the-ownership-record).
+- A name with only an MX or TXT record gets no A record either, though DNS would allow it, and only the debug log of
+  external-dns says so. Create the A record by hand and [hand it over](/docs/existing-records#write-the-ownership-record).
 - It protects a name, not its address. If external-dns owns the A record of a name with an MX record, and the target
   becomes a host name under `sync`, it deletes the A record and writes no CNAME.
 
@@ -59,6 +59,9 @@ level=INFO msg=applied action=delete zone=example.org name=app type=A data=192.0
 
 The policy does not prevent that. To external-dns this is a change of `app`, not a deletion, and it happens under
 `upsert-only` too. A record of another type at the same name, a TXT record for instance, stays.
+
+Two records with the same name, type and value are one value to external-dns. The next change to that name deletes the
+second copy.
 
 Before every change the webhook reads the zone again and compares. It updates a record in place where it can, so that one
 KAS call does the work of two.
@@ -79,7 +82,7 @@ while that external-dns plans what you expect.
 
 Under `upsert-only` a name cannot change its type. If the target of `www` changes from a host name to an address,
 external-dns asks for the A record and leaves the CNAME, and DNS allows nothing else beside a CNAME. Delete the CNAME and
-its `cname-www` record by hand, or use `sync`, which deletes the old record.
+its ownership record `edns-cname.www` by hand, or use `sync`, which deletes the old record.
 
 ## Never without a registry
 
@@ -116,8 +119,8 @@ the webhook writes them.
 
 ## The domain filter
 
-`DOMAIN_FILTER` in the environment of the webhook names the domains, separated by commas. Always set it. Without it, the
-webhook offers external-dns every domain the KAS login can see.
+`DOMAIN_FILTER` in the environment of the webhook names the domains, separated by commas. The webhook does not start
+without it, so a forgotten setting cannot put every domain of the KAS login under external-dns.
 
 The filter matches a domain and everything below it. `lan.example.org` limits external-dns to names such as
 `nas.lan.example.org`, and the webhook still reads the whole zone `example.org`, because KAS has no smaller unit. With
@@ -126,5 +129,7 @@ The filter matches a domain and everything below it. `lan.example.org` limits ex
 external-dns asks the webhook for this filter when it starts, and combines it with its own `domainFilters`: a name has to
 match both. After a change of one of them, restart the pod.
 
-The filter is an instruction to external-dns and not a lock. The webhook carries out what it is sent for any name in a
-zone that it has loaded. The only hard limit is what the [KAS login](/docs/security#the-kas-login) may do.
+The webhook keeps to the filter itself. It does not show external-dns a record outside it, and a change to such a name
+is refused with [`outside the domain filter`](/docs/troubleshooting#outside-the-domain-filter), while the rest of the
+change set is carried out. The filter does not limit the KAS login, which can
+[still reach everything else](/docs/security#the-kas-login) in its account.

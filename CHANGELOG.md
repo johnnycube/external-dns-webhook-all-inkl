@@ -5,6 +5,8 @@ Format: Keep a Changelog. Versioning: Semantic Versioning.
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-15
+
 ### Changed
 
 - **Breaking:** `DOMAIN_FILTER` is required. The webhook refuses to start

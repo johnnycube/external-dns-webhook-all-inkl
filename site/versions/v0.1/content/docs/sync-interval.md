@@ -53,12 +53,12 @@ five.
 
 ## The first run with many names
 
-A change set that does not finish within `REQUEST_TIMEOUT` is cut off. What is missing then is the end of the list, and
-there stand the ownership records. external-dns
-[does not write them later](/docs/ownership#when-an-ownership-record-is-missing), so plan the first run.
+A change set that does not finish within `REQUEST_TIMEOUT` is cut off, and the next run writes what is missing. The webhook
+creates all [ownership records](/docs/ownership#when-an-ownership-record-is-missing) first, so no record is left without
+one. The names themselves follow after that, and external-dns reports an error for each run that was cut off.
 
-Two calls per name add up. If KAS asks for a pause of two seconds, five minutes are enough for about 70 new names. For
-more, raise all three values for the first run:
+Two calls per name add up. If KAS asks for a pause of two seconds, five minutes are enough for about 70 new names. For more
+in one go, raise all three values for the first run:
 
 ```yaml {filename="values.yaml"}
 provider:
@@ -73,12 +73,11 @@ extraArgs:
   webhook-provider-write-timeout: 30m
 ```
 
-Do not restart the pod while the webhook writes. You can also start with a part of the objects, with
+You can also start with a part of the objects, with
 [`labelFilter`](/docs/sources#choose-which-objects-count), and widen it step by step.
 
 ## Other programs on the same account
 
 The webhook knows only its own calls. If the cert-manager webhook, Terraform or kascli uses the same KAS login at the
 same moment, KAS answers one of them with `flood_protection`. The webhook repeats such a call up to three times, after
-two, four and six seconds. If KAS still refuses, the call fails. A failed reading is repeated in the next run; a failed
-change can leave a record [without an owner](/docs/ownership#when-an-ownership-record-is-missing).
+two, four and six seconds. If KAS still refuses, the call fails, and external-dns tries again in the next run.
